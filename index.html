@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Бюджет — локально на iPhone</title>
+<style>
+  :root{--bg:#f7f8fb;--card:#fff;--accent:#2563eb;--muted:#6b7280}
+  html,body{height:100%;margin:0;font-family:-apple-system,system-ui,Segoe UI,Roboto; background:var(--bg); color:#0f172a}
+  .wrap{max-width:760px;margin:12px auto;padding:8px}
+  h1{font-size:18px;margin:6px 0}
+  .card{background:var(--card);border-radius:12px;padding:12px;box-shadow:0 6px 18px rgba(2,6,23,0.04);margin-top:10px}
+  .row{display:flex;gap:8px;align-items:center}
+  input[type="text"],input[type="number"]{padding:10px;border-radius:8px;border:1px solid #e6e9ef;font-size:15px;flex:1}
+  button{background:var(--accent);color:#fff;padding:10px 12px;border-radius:10px;border:0;font-weight:600}
+  .small{font-size:13px;color:var(--muted)}
+  .list{margin-top:12px;display:grid;gap:10px}
+  .item{padding:10px;border-radius:10px;background:linear-gradient(#fff,#fbfdff);box-shadow:0 6px 12px rgba(2,6,23,0.03)}
+  .item-head{display:flex;justify-content:space-between;align-items:center}
+  .muted{color:var(--muted);font-size:13px}
+  .controls{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+  .btn-light{background:#fff;color:#111;border:1px solid #e6e9ef;padding:8px;border-radius:8px}
+  .danger{color:#c53030}
+  .flex{display:flex;gap:8px}
+  textarea{width:100%;height:120px}
+  .alert{background:#fff7ed;padding:10px;border-radius:8px;border:1px solid #fde3bf;margin-top:10px}
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Бюджет (локально)</h1>
+    <div class="small">Добавляй разделы, списывай траты — данные сохраняются в телефоне.</div>
+
+    <div class="card" id="addCard" aria-hidden="false">
+      <div class="row">
+        <input id="name" type="text" placeholder="Название категории (например: Еда)" />
+        <input id="amount" type="number" placeholder="Сумма" inputmode="decimal" />
+        <button id="addBtn" type="button">Добавить</button>
+      </div>
+      <div class="small" style="margin-top:8px">Если кнопка не сработает — используй экспорт/импорт ниже.</div>
+    </div>
+
+    <div id="list" class="list"></div>
+
+    <div class="card">
+      <div class="small">Экспорт / импорт (на случай, если встроенный просмотритель блокирует сохранение):</div>
+      <div style="margin-top:8px" class="flex">
+        <button id="exportBtn" class="btn-light" type="button">Экспорт JSON</button>
+        <button id="importBtn" class="btn-light" type="button">Импорт JSON</button>
+      </div>
+      <div id="exportArea" style="display:none;margin-top:8px">
+        <textarea id="exportText" readonly></textarea>
+        <div class="small" style="margin-top:6px">Скопируй текст и сохрани в заметках/файлах. Для восстановления — вставь сюда и нажми «Загрузить из JSON».</div>
+        <div style="margin-top:6px" class="flex">
+          <button id="copyExport" class="btn-light">Копировать</button>
+          <button id="closeExport" class="btn-light">Закрыть</button>
+        </div>
+      </div>
+
+      <div id="importArea" style="display:none;margin-top:8px">
+        <textarea id="importText" placeholder="Вставь JSON сюда..."></textarea>
+        <div style="margin-top:6px" class="flex">
+          <button id="loadImport" class="btn-light">Загрузить из JSON</button>
+          <button id="cancelImport" class="btn-light">Отмена</button>
+        </div>
+      </div>
+    </div>
+
+    <div id="status" style="margin-top:10px"></div>
+
+  </div>
+
+<script>
+(function(){
+  const KEY = 'budget_local_v3';
+  let state = { categories: [] };
+
+  // Проверка доступности localStorage
+  let storageAvailable = true;
+  try {
+    const t = '__test_ls__';
+    localStorage.setItem(t, t);
+    localStorage.removeItem(t);
+  } catch (e) {
+    storageAvailable = false;
+  }
+
+  // Элементы
+  const nameInput = document.getElementById('name');
+  const amountInput = document.getElementById('amount');
+  const addBtn = document.getElementById('addBtn');
+  const listEl = document.getElementById('list');
+  const statusEl = document.getElementById('status');
+
+  const exportBtn = document.getElementById('exportBtn');
+  const importBtn = document.getElementById('importBtn');
+  const exportArea = document.getElementById('exportArea');
+  const importArea = document.getElementById('importArea');
+  const exportText = document.getElementById('exportText');
+  const importText = document.getElementById('importText');
+  const copyExport = document.getElementById('copyExport');
+  const closeExport = document.getElementById('closeExport');
+  const loadImport = document.getElementById('loadImport');
+  const cancelImport = document.getElementById('cancelImport');
+
+  // Инициализация
+  function loadState(){
+    if(storageAvailable){
+      try {
+        const raw = localStorage.getItem(KEY);
+        if(raw) state = JSON.parse(raw);
+      } catch(e){
+        console.warn('Ошибка чтения localStorage', e);
+      }
+    } else {
+      // localStorage недоступен
+      statusEl.innerHTML = '<div class="alert">Внимание: localStorage недоступен в этом просмотрщике. Используй кнопки Экспорт/Импорт для сохранения данных.</div>';
+    }
+  }
+
+  function saveState(){
+    if(storageAvailable){
+      try {
+        localStorage.setItem(KEY, JSON.stringify(state));
+      } catch(e){
+        console.warn('Не удалось сохранить', e);
+      }
+    }
+  }
+
+  function uid(){
+    return Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+  }
+
+  // Рендер
+  function render(){
+    listEl.innerHTML = '';
+    if(!state.categories.length){
+      listEl.innerHTML = '<div class="small muted">Пока нет категорий — добавь первую.</div>';
+      return;
+    }
+    state.categories.forEach((c, idx) => {
+      const item = document.createElement('div');
+      item.className = 'item';
+      item.innerHTML = `
+        <div class="item-head">
+          <div>
+            <div style="font-weight:700">${escapeHtml(c.name)}</div>
+            <div class="muted">Всего: ${formatNum(c.total)} · Осталось: <span style="font-weight:700">${formatNum(c.left)}</span></div>
+          </div>
+          <div class="muted">#${idx+1}</div>
+        </div>
+        <div style="margin-top:8px" class="controls">
+          <input id="sp_${c.id}" type="number" placeholder="Списать сумму" style="padding:8px;border-radius:8px;border:1px solid #e6e9ef;flex:1" />
+          <button data-action="spend" data-id="${c.id}" class="btn-light">Списать</button>
+          <button data-action="add" data-id="${c.id}" class="btn-light">Пополнить</button>
+          <button data-action="reset" data-id="${c.id}" class="btn-light">Сброс</button>
+          <button data-action="del" data-id="${c.id}" class="btn-light danger">Удалить</button>
+        </div>
+      `;
+      listEl.appendChild(item);
+    });
+  }
+
+  // Утилиты
+  function formatNum(n){ return Number(n).toLocaleString('ru-RU',{maximumFractionDigits:2}); }
+  function escapeHtml(s){ return String(s).replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch])); }
+
+  // Действия
+  addBtn.addEventListener('click', function(){
+    const name = nameInput.value.trim();
+    const sum = parseFloat(String(amountInput.value).replace(',', '.'));
+    if(!name || !sum || isNaN(sum) || sum <= 0){
+      alert('Введите корректное название и сумму.');
+      return;
+    }
+    state.categories.push({ id: uid(), name, total: sum, left: sum });
+    nameInput.value = ''; amountInput.value = '';
+    saveState(); render();
+  });
+
+  // Делегирование кнопок в списке
+  listEl.addEventListener('click', function(ev){
+    const btn = ev.target.closest('button');
+    if(!btn) return;
+    const action = btn.getAttribute('data-action');
+    const id = btn.getAttribute('data-id');
+    if(!action || !id) return;
+
+    const idx = state.categories.findIndex(x => x.id === id);
+    if(idx === -1) return;
+
+    if(action === 'del'){
+      if(!confirm('Удалить категорию?')) return;
+      state.categories.splice(idx,1);
+      saveState(); render();
+      return;
+    }
+    if(action === 'reset'){
+      state.categories[idx].left = state.categories[idx].total;
+      saveState(); render();
+      return;
+    }
+    if(action === 'spend' || action === 'add'){
+      const input = document.getElementById('sp_' + id);
+      const value = parseFloat(String(input.value).replace(',', '.'));
+      if(!value || isNaN(value) || value <= 0){ alert('Введите корректную сумму в поле слева.'); return; }
+      if(action === 'spend') state.categories[idx].left -= value;
+      else { state.categories[idx].left += value; state.categories[idx].total += value; }
+      input.value = '';
+      saveState(); render();
+      return;
+    }
+  });
+
+  // Экспорт / импорт
+  exportBtn.addEventListener('click', function(){
+    exportArea.style.display = 'block';
+    importArea.style.display = 'none';
+    exportText.value = JSON.stringify(state, null, 2);
+    exportText.select();
+  });
+  closeExport.addEventListener('click', function(){ exportArea.style.display = 'none'; });
+  copyExport.addEventListener('click', async function(){
+    try { await navigator.clipboard.writeText(exportText.value); alert('Скопировано в буфер обмена'); }
+    catch(e){ alert('Не удалось скопировать. Скопируй вручную.'); }
+  });
+
+  importBtn.addEventListener('click', function(){
+    importArea.style.display = 'block';
+    exportArea.style.display = 'none';
+  });
+  cancelImport.addEventListener('click', function(){ importArea.style.display = 'none'; });
+  loadImport.addEventListener('click', function(){
+    try{
+      const parsed = JSON.parse(importText.value);
+      if(!parsed || !Array.isArray(parsed.categories)) throw new Error('Некорректный формат');
+      state = parsed;
+      saveState(); importArea.style.display = 'none'; render();
+      alert('Данные загружены');
+    } catch(e){
+      alert('Ошибка при загрузке: ' + e.message);
+    }
+  });
+
+  // Загрузка при старте
+  loadState();
+  render();
+
+  // Подсказка для пользователя: если localStorage недоступен
+  if(!storageAvailable){
+    statusEl.innerHTML = '<div class="alert">Встроенный просмотрщик может блокировать сохранение. Нажми «Экспорт JSON», скопируй текст и сохрани в заметках/файлах — так у тебя будет резервная копия.</div>';
+  }
+
+})();
+</script>
+</body>
+</html>
